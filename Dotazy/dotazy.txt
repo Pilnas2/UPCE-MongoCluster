@@ -1,0 +1,809 @@
+Kategorie 1: Práce s daty
+1.	INSERT 
+db.Products.insertOne({
+  product_id: "ZZnewProd123",
+  product_category_name: "books",
+  product_weight_g: "300",
+  product_length_cm: "22",
+  product_height_cm: "3",
+  product_width_cm: "15"
+})
+Vložení nového produktu – Vkládáme nový produkt. Tento produkt má novou kategorii "books" a všechny rozměrové a hmotnostní vlastnosti.
+2.	UPDATE 
+db.Products.updateOne(
+  { product_id: "1slxdgbgWFax" },
+  { $set: { product_weight_g: "55"} }
+)
+Změna hmotnosti produktu. Měníme váhu hračky s ID 1slxdgbgWFax z původních 50g na 55g.
+
+3.	DELETE
+db.Products.deleteOne({ product_id: " ZZnewProd123" })
+Smazání produktu (ZZnewProd123). Tento příkaz odstraní dříve vytvořený nový produkt
+
+4.	REPLACE 
+db.Products.replaceOne(
+  { product_id: "77PgsiElQLeB" },
+  {
+    product_id: "77PgsiElQLeB",
+    product_category_name: "gadgets",
+    product_weight_g: "210",
+    product_length_cm: "20",
+    product_height_cm: "6",
+    product_width_cm: "12"
+  }
+)
+Nahrazení produktu kompletně. Nahrazení celého dokumentu pro produkt 77PgsiElQLeB. Kategorii měníme na "gadgets".
+
+5.	findOneAndUpdate 
+db.OrderItems.findOneAndUpdate(
+  { order_id: "S7zJd1ziBFGA" },
+  { $set: { price: "100" } },
+  { returnDocument: "after" }
+)
+Zvýšení ceny produktu. Vyhledá objednávku podle id a nastaví novou cenu
+
+6.	findOneAndDelete 
+db.Orders.findOneAndDelete({ order_id: "ohY8f4FEbX19" })
+Odstranění konkrétní objednávky. Najde a odstraní objednávku dle ID
+
+
+Kategorie 2: Agregační funkce
+7.	Top 5 kategorií s nejvyšším průměrným počtem položek na objednávku
+db.Products.aggregate([
+  // Propojení produktů s položkami objednávek
+  {
+    $lookup: {
+      from: "OrderItems",
+      localField: "product_id",
+      foreignField: "product_id",
+      as: "order_items"
+    }
+  },
+  // Rozbalení order_items pole
+  { $unwind: "$order_items" },
+
+  // Skupina podle kategorie a počítání, kolikrát se produkty z kategorie objevily v objednávkách
+  {
+    $group: {
+      _id: "$product_category_name",
+      total_occurrences: { $sum: 1 },
+      unique_products: { $addToSet: "$product_id" }
+    }
+  },
+
+  // Výpočet průměrného výskytu jednoho produktu v objednávkách
+  {
+    $project: {
+      average_occurrence_per_product: {
+        $divide: [
+          "$total_occurrences",
+          { $size: "$unique_products" }
+        ]
+      }
+    }
+  },
+
+  // Seřazení podle průměrného výskytu
+  { $sort: { average_occurrence_per_product: -1 } },
+
+  // Vybrání top 5 kategorií
+  { $limit: 5 }
+])
+Zjistí, které kategorie produktů mají v průměru nejvíce položek v objednávkách.  
+8.	Průměrná váha produktů podle kategorie
+db.Products.aggregate([
+	{
+	  $project: {
+		product_category_name: 1,
+		product_weight_g: {
+		  $convert: {
+			input: "$product_weight_g",
+			to: "double",
+			onError: null,
+			onNull: null
+		  }
+		}
+	  }
+	},
+	{
+	  $group: {
+		_id: "$product_category_name",
+		avgWeight: { $avg: "$product_weight_g" }
+	  }
+	}
+  ])
+Ukáže průměrnou váhu pro každou kategorii produktů. Spočítá průměrnou hmotnost produktů podle kategorie. Nejprve pomocí $project převede pole product_weight_g ze stringu na číslo (double), aby s tím šlo počítat. Pak pomocí $group seskupí produkty podle product_category_name a vypočítá průměr ($avg) jejich hmotnosti. Výsledkem je seznam kategorií s průměrnou váhou produktů.
+ 
+9.	Součet cen všech objednaných produktů
+db.OrderItems.aggregate([
+  {
+    $project: {
+      price: {
+        $convert: {
+          input: "$price",
+          to: "double",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $group: {
+      _id: null,
+      totalRevenue: { $sum: "$price" }
+    }
+  }
+])
+Vrací celkový výnos ze všech produktů.
+ 
+10.	Kategorie produktů s minimální průměrnou cenou objednávkových položek
+// 1. Spočítej průměrnou cenu včetně dopravy za každý produkt
+db.OrderItems.aggregate([
+  {
+    $addFields: {
+      full_price: {
+        $add: [
+          { $toDouble: "$price" },
+          { $toDouble: "$shipping_charges" }
+        ]
+      }
+    }
+  },
+  {
+    $group: {
+      _id: "$product_id",
+      avgItemPrice: { $avg: "$full_price" }
+    }
+  },
+  {
+    $lookup: {
+      from: "Products",
+      localField: "_id",
+      foreignField: "product_id",
+      as: "product"
+    }
+  },
+  { $unwind: "$product" },
+  {
+    $group: {
+      _id: "$product.product_category_name",
+      avgCategoryPrice: { $avg: "$avgItemPrice" }
+    }
+  },
+  { $sort: { avgCategoryPrice: 1 } },
+  { $limit: 5 }
+])
+Najde 5 kategorií, u kterých mají položky objednávek (OrderItems) nejnižší průměrnou cenu.
+11.	Nejvyšší výška produktu podle kategorie (s převodem)
+db.Products.aggregate([
+  {
+    $project: {
+      product_category_name: 1,
+      height: {
+        $convert: {
+          input: "$product_height_cm",
+          to: "double",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $group: {
+      _id: "$product_category_name",
+      maxHeight: { $max: "$height" }
+    }
+  },
+  { $sort: { maxHeight: -1 } }
+])
+Ukáže maximální výšku v každé kategorii.
+12.	Počet všech objednávek
+db.OrderItems.aggregate([
+  {
+    $group: {
+      _id: "$seller_id",
+      uniqueOrders: { $addToSet: "$order_id" }
+    }
+  },
+  {
+    $project: {
+      seller_id: "$_id",
+      _id: 0,
+      orderCount: { $size: "$uniqueOrders" }
+    }
+  },
+  { $sort: { orderCount: -1 } }
+])
+Zobrazí kolik objednávek obsluhuje každý seller
+Kategorie 3: Joiny, Filtrování
+13.	Spojení objednávek s jejich položkami a spočítá celkovou cenu všech položek v objednávce
+db.Orders.aggregate([
+  {
+    $lookup: {
+      from: "OrderItems",
+      localField: "order_id",
+      foreignField: "order_id",
+      as: "items"
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      totalPrice: {
+        $sum: {
+          $map: {
+            input: "$items",
+            as: "item",
+            in: {
+              $convert: {
+                input: "$$item.price",
+                to: "double",
+                onError: 0,
+                onNull: 0
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    $match: {
+      totalPrice: { $gt: 1000 }
+    }
+  }
+])
+Spojuje Orders s OrderItems podle order_id a spočítá celkovou cenu všech položek v objednávce, projde pole items, převede cenu na číslo a zobrazí jen ty, kde je totalPrice > 1000
+14.	Filtrovaný výstup podle data schválení
+db.Orders.aggregate([
+  {
+    $match: {
+      order_approved_at: { $gte: "2018-01-01T00:00:00" }
+    }
+  },
+  {
+    $facet: {
+      data: [
+        { $project: { order_id: 1, order_approved_at: 1 } }
+      ],
+      totalCount: [
+        { $count: "count" }
+      ]
+    }
+  }
+])
+Vrací objednávky schválené v roce 2018 a výše a vypíše počet těchto objednávek
+15.	Spojení produktů s objednávkami a zobrazení jejich ceny, počet a datum schválení
+db.OrderItems.aggregate([
+  {
+    $project: {
+      order_id: 1,
+      price: {
+        $convert: {
+          input: "$price",
+          to: "double",
+          onError: 0,
+          onNull: 0
+        }
+      }
+    }
+  },
+  {
+    $group: {
+      _id: "$order_id",
+      totalValue: { $sum: "$price" },
+      itemCount: { $sum: 1 }
+    }
+  }
+])
+Spojení OrderItems a Products, pracuje se s order_id, z toho se vytáhne celková cena objednávky, počet itemů a datum schválení objednávky.
+16.	Spočítá průměrnou cenu položek podle kategorie
+db.OrderItems.aggregate([
+  {
+    $lookup: {
+      from: "Products",
+      localField: "product_id",
+      foreignField: "product_id",
+      as: "product"
+    }
+  },
+  { $unwind: "$product" },
+  {
+    $group: {
+      _id: "$product.product_category_name",
+      avgPrice: { $avg: { $toDouble: "$price" } }
+    }
+  }
+])
+Agregace s lookup, výpočet průměrné ceny podle kategorie.
+17.	Objednávky obsahující konkrétní kategorii produktů
+db.OrderItems.aggregate([
+  {
+    $lookup: {
+      from: "Products",
+      localField: "product_id",
+      foreignField: "product_id",
+      as: "product"
+    }
+  },
+  { $unwind: "$product" },
+  {
+    $match: {
+      "product.product_category_name": "toys"
+    }
+  },
+  { $project: { order_id: 1, product_id: 1 } }
+])
+Vrací objednávky, kde je alespoň jeden produkt kategorie "toys".
+18.	Získání všech produktů s položkami, které mají dopravu vyšší než 15
+db.OrderItems.aggregate([
+  {
+    $match: {
+      shipping_charges: { $exists: true }
+    }
+  },
+  {
+    $addFields: {
+      shipping_converted: { $toDouble: "$shipping_charges" }
+    }
+  },
+  {
+    $match: {
+      shipping_converted: { $gt: 15 }
+    }
+  },
+  {
+    $lookup: {
+      from: "Products",
+      localField: "product_id",
+      foreignField: "product_id",
+      as: "product"
+    }
+  },
+  { $unwind: "$product" },
+  {
+    $project: {
+      product_id: 1,
+      shipping_converted: 1,
+      product_category_name: "$product.product_category_name"
+    }
+  }
+])
+Zobrazuje produkty, jejichž položky měly vyšší náklady na dopravu než 15.
+Kategorie 4: Transformace a výpočty 
+19.	Vypočítá objem produktů
+db.Products.aggregate([
+  {
+    $addFields: {
+      volume_cm3: {
+        $multiply: [
+          { $toDouble: "$product_length_cm" },
+          { $toDouble: "$product_height_cm" },
+          { $toDouble: "$product_width_cm" }
+        ]
+      }
+    }
+  },
+  {
+    $project: {
+      product_id: 1,
+      volume_cm3: 1
+    }
+  }
+])
+Spočítá objem produktu v cm³ přepočtem stringových hodnot.
+20.	Cena včetně dopravy
+db.OrderItems.aggregate([
+  {
+    $addFields: {
+      full_price: {
+        $add: [
+          { $toDouble: "$price" },
+          { $toDouble: "$shipping_charges" }
+        ]
+      }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      product_id: 1,
+      full_price: 1
+    }
+  }
+])
+Získáme celkovou cenu za položku (produkt + doprava).
+21.	Zobrazí hmotnost produktu v kg s přesností na 2 desetinná místa
+db.Products.aggregate([
+  {
+    $addFields: {
+      weight_kg: {
+        $round: [
+          {
+            $divide: [
+              {
+                $convert: {
+                  input: "$product_weight_g",
+                  to: "double",
+                  onError: null, 
+                  onNull: null
+                }
+              },
+              1000
+            ]
+          },
+          2
+        ]
+      }
+    }
+  },
+  {
+    $project: {
+      product_id: 1,
+      weight_kg: 1
+    }
+  }
+])
+Převádí gramáž produktu na kilogramy.
+22.	Spočítá hustotu (g/cm³) produktu
+db.Products.aggregate([
+  {
+    $addFields: {
+      volume: {
+        $multiply: [
+          {
+            $convert: {
+              input: "$product_length_cm",
+              to: "double",
+              onError: null,
+              onNull: null
+            }
+          },
+          {
+            $convert: {
+              input: "$product_height_cm",
+              to: "double",
+              onError: null,
+              onNull: null
+            }
+          },
+          {
+            $convert: {
+              input: "$product_width_cm",
+              to: "double",
+              onError: null,
+              onNull: null
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    $addFields: {
+      density: {
+        $divide: [
+          {
+            $convert: {
+              input: "$product_weight_g",
+              to: "double",
+              onError: null,
+              onNull: null
+            }
+          },
+          "$volume"
+        ]
+      }
+    }
+  },
+  {
+    $project: {
+      product_id: 1,
+      density: { $round: ["$density", 2] }
+    }
+  }
+])
+Spočítá hustotu produktu (g/cm³).
+23.	Spočítá slevu 15 % pro všechny položky
+db.OrderItems.aggregate([
+  {
+    $addFields: {
+      discount_price: {
+        $multiply: [{ $toDouble: "$price" }, 0.85]
+      }
+    }
+  },
+  {
+    $project: {
+      product_id: 1,
+      price: 1,
+      discount_price: { $round: ["$discount_price", 2] }
+    }
+  }
+])
+Vypočte slevněnou cenu se slevou 15 %.
+24.	Detailní popis včetně objemu produktu a překladu kategorie
+db.Products.aggregate([
+  {
+    $addFields: {
+      volume_cm3: {
+        $multiply: [
+          {
+            $convert: {
+              input: "$product_length_cm",
+              to: "double",
+              onError: 0,
+              onNull: 0
+            }
+          },
+          {
+            $convert: {
+              input: "$product_height_cm",
+              to: "double",
+              onError: 0,
+              onNull: 0
+            }
+          },
+          {
+            $convert: {
+              input: "$product_width_cm",
+              to: "double",
+              onError: 0,
+              onNull: 0
+            }
+          }
+        ]
+      },
+      weight_str: {
+        $concat: [
+          { $toString: "$product_weight_g" },
+          "g"
+        ]
+      }
+    }
+  },
+  {
+    $project: {
+      description: {
+        $concat: [
+          "Kategorie: ",
+          {
+            $switch: {
+              branches: [
+                { case: { $eq: ["$product_category_name", "toys"] }, then: "Hračky" },
+                { case: { $eq: ["$product_category_name", "books"] }, then: "Knihy" },
+                { case: { $eq: ["$product_category_name", "gadgets"] }, then: "Gadgety" }
+              ],
+              default: "$product_category_name"
+            }
+          },
+          ", Váha: ",
+          "$weight_str",
+          ", Objem: ",
+          { $toString: "$volume_cm3" },
+          " cm³"
+        ]
+      }
+    }
+  }
+])
+Vypočítá objemu produktu. Převádí rozměry na čísla a počítá objem produktu.
+Kategorie 5: Datumové operace
+25.	Zobrazí počet objednávek za rok a měsíc
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $group: {
+      _id: {
+        year: { $year: "$purchase_date" },
+        month: { $month: "$purchase_date" }
+      },
+      orderCount: { $sum: 1 }
+    }
+  },
+  {
+    $project: {
+      _id: 0,
+      year: "$_id.year",
+      month: {
+        $arrayElemAt: [
+          [
+            "Leden", "Unor", "Brezen", "Duben", "Kveten", "Cerven",
+            "Cervenec", "Srpen", "Zari", "Rijen", "Listopad", "Prosinec"
+          ],
+          { $subtract: ["$_id.month", 1] }
+        ]
+      },
+      orderCount: 1
+    }
+  },
+  { $sort: { year: 1, month: 1 } }
+])
+Vrací rok i měsíc a spočítá počet objednávek v daném roce a měsíci.
+26.	Vypočítá rozdíl (v hodinách) mezi nákupem a schválením
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      },
+      approved_date: {
+        $dateFromString: {
+          dateString: "$order_approved_at",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      hours_between: {
+        $divide: [
+          { $subtract: ["$approved_date", "$purchase_date"] },
+          1000 * 60 * 60
+        ]
+      }
+    }
+  }
+])
+Spočítá kolik hodin uběhlo mezi nákupem a schválením objednávky.
+27.	Zobrazí den v týdnu, kdy byla objednávka vytvořena
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S"
+        }
+      }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      day_of_week: { $dayOfWeek: "$purchase_date" } 
+    }
+  }
+])
+Získá den v týdnu (1 = neděle, 7 = sobota), kdy byla objednávka vytvořena.
+28.	Zobrazí měsíc nákupu jako název
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $addFields: {
+      month_num: { $month: "$purchase_date" }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      month_name: {
+        $arrayElemAt: [
+          [
+            "Leden", "Unor", "Brezen", "Duben", "Kveten", "Cerven",
+            "Cervenec", "Srpen", "Zari", "Rijen", "Listopad", "Prosinec"
+          ],
+          { $subtract: ["$month_num", 1] }
+        ]
+      }
+    }
+  }
+])
+Vrátí název měsíce jako např. "Leden", "Unor".
+29.	Vyfiltrování objednávek vytvořených v červnu
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S"
+        }
+      }
+    }
+  },
+  {
+    $match: {
+      $expr: { $eq: [{ $month: "$purchase_date" }, 6] }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      order_purchase_timestamp: 1
+    }
+  }
+])
+Vrací objednávky vytvořené v červnu.
+30.	Zobrazí objednávky, které byly schváleny později než za 24 hodin
+db.Orders.aggregate([
+  {
+    $addFields: {
+      purchase_date: {
+        $dateFromString: {
+          dateString: "$order_purchase_timestamp",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      },
+      approved_date: {
+        $dateFromString: {
+          dateString: "$order_approved_at",
+          format: "%Y-%m-%d %H:%M:%S",
+          onError: null,
+          onNull: null
+        }
+      }
+    }
+  },
+  {
+    $addFields: {
+      hours_between: {
+        $cond: {
+          if: {
+            $and: [
+              { $ne: ["$purchase_date", null] },
+              { $ne: ["$approved_date", null] }
+            ]
+          },
+          then: {
+            $divide: [
+              { $subtract: ["$approved_date", "$purchase_date"] },
+              1000 * 60 * 60
+            ]
+          },
+          else: null
+        }
+      }
+    }
+  },
+  {
+    $match: {
+      hours_between: { $gt: 24 }
+    }
+  },
+  {
+    $project: {
+      order_id: 1,
+      hours_between: 1
+    }
+  }
+])
+ Vrací objednávky, jejichž schválení trvalo více než 24 hodin.
+
+
+
